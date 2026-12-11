@@ -1,0 +1,12 @@
+{
+  "skills": {
+    "obscura": {
+      "commit": "96b49561f5682443c560bd602829360d81b7b25f",
+      "computedHash": "d1ed0127cbd9c20f2f0abeb10e6c249d8d89ab9a754da9e09ece50828fa7019a",
+      "skillPath": "skills/obscura/SKILL.md",
+      "source": "h4ckf0r0day/obscura",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

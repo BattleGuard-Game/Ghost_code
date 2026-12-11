@@ -1,0 +1,31 @@
+{
+  "name": "omnighost-forum",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint . --ext .ts",
+    "test": "vitest run",
+    "db:migrate:local": "wrangler d1 migrations apply omnighost-db --local",
+    "db:migrate:staging": "wrangler d1 migrations apply omnighost-db --env staging",
+    "db:migrate:prod": "wrangler d1 migrations apply omnighost-db --env production",
+    "deploy": "wrangler deploy --env staging",
+    "deploy:prod": "wrangler deploy --env production"
+  },
+  "dependencies": {
+    "@cloudflare/workers-types": "4.20260702.1",
+    "hono": "4.13.24",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "eslint": "9.39.5",
+    "globals": "17.15.0",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.75.0",
+    "vitest": "5.1.2",
+    "wrangler": "4.173.1"
+  }
+}
