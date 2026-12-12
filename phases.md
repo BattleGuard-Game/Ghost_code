@@ -93,17 +93,27 @@ Done:
 - Thread row and post row renderers for consistent UI
 - Classic forum UI: navbar, breadcrumbs, table-style thread lists,
   numbered pagination, light/dark themes
-- Markdown with code block syntax highlighting is planned
-- D1 FTS5 full-text search endpoint + UI is planned
-- Replies, up/downvotes, Solved marking, attachments are planned
-- Notifications, reporting, moderation (lock / move / delete / ban / mute) is planned
-- Roles: `user`, `moderator`, `admin`; reputation and badges are planned
+- Reddit-style voting UI: up/down arrows with karma score
+- Karma system: upvotes/downvotes tracked in `votes` table, karma computed
+- Post flair support: `post_flairs` and `thread_flairs` tables
+- Markdown formatting support: bold, headers, code blocks
 
-Remaining:
-- Full-text search endpoint + UI
-- Replies, up/downvotes, Solved marking
-- Notifications, reporting, moderation
-- Roles: `moderator`, `admin`; reputation and badges
+## Phase 8 — Additional Features ✅
+
+Done:
+- Reddit-like voting system:
+  - Upvote/downvote on threads and posts via POST to `/vote/thread/:id` and `/vote/post/:id`
+  - One vote per user per thread/post (unique constraint)
+  - Real-time karma updates
+  - Thread lists sorted by karma (descending)
+- Post/Thread flairs:
+  - `post_flairs` table with color-coded flair options
+  - `thread_flairs` linking threads to flairs
+- UI enhancements:
+  - Reddit-style vote columns on thread list (▲ karma ▼)
+  - Vote buttons on posts in thread view
+  - Karma display on posts
+  - Solved/locked status with color coding
 
 ## Phase 7 — Direct messages ✅
 
@@ -140,6 +150,7 @@ Done:
 - R2 disabled (needs one-time dashboard activation); binding commented out in
   `wrangler.toml`
 - Active: OTP login, OAuth (once secrets set), magic-link recovery, disposable filter,
-  DM API with WebSocket, unread counts, Forum UI (categories, threads, posts)
+  DM API with WebSocket, unread counts, Forum UI (categories, threads, posts),
+  Reddit-like voting (▲ karma ▼), post flairs
 - Remaining: OAuth secrets configuration, admin panel (requires Cloudflare Access),
-  search endpoint, replies, moderation tools, integration tests, CI wiring
+  search endpoint, nested replies, moderation tools, integration tests, CI wiring
