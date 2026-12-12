@@ -16,6 +16,11 @@ type Env = {
 
 const app = new Hono<{ Bindings: Env }>();
 
+// Home page - redirect to categories
+app.get('/', async (c) => {
+  return c.redirect('/categories', 302);
+});
+
 // Resolve the current user from the session cookie.
 async function currentUser(
   c: { req: { header: (name: string) => string | undefined }; env: Env }
