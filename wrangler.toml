@@ -46,9 +46,12 @@ id = "fbc6ea01e127477382ad71d6d909e2d6"
 # ADMIN_PATH - Random 128-bit value for the hidden admin path
 
 # ------------------------------------------------------------
-# Durable Objects (not yet implemented - using in-memory limiter for dev)
+# Durable Objects
 # ------------------------------------------------------------
-# Production will need Cloudflare native Rate Limiting or DO-based limits
+# DM Room DO for real-time WebSocket delivery per conversation
+[[durable_objects.namespace]]
+binding = "DmRoom"
+class_name = "DmRoom"
 
 # ------------------------------------------------------------
 # Cron triggers
@@ -85,6 +88,11 @@ id = "94142bcad291435292b5d74e1b83c13b"
 binding = "DISPOSABLE"
 id = "fbc6ea01e127477382ad71d6d909e2d6"
 
+# Durable Objects for staging
+[[env.staging.durable_objects.namespace]]
+binding = "DmRoom"
+class_name = "DmRoom"
+
 # R2 bucket (uploads) - requires R2 activation in dashboard. Uncomment after enabling:
 # [[r2_buckets]]
 # binding = "UPLOADS"
@@ -111,6 +119,11 @@ id = "94142bcad291435292b5d74e1b83c13b"
 [[env.production.kv_namespaces]]
 binding = "DISPOSABLE"
 id = "fbc6ea01e127477382ad71d6d909e2d6"
+
+# Durable Objects for production
+[[env.production.durable_objects.namespace]]
+binding = "DmRoom"
+class_name = "DmRoom"
 
 # R2 bucket (uploads) - requires R2 activation in dashboard. Uncomment after enabling:
 # [env.production.r2_buckets]

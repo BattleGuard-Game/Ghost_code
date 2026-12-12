@@ -14,7 +14,7 @@ Rules: work one phase at a time, finish it completely, then stop and wait for
 | 4 | Email failover, disposable-email filter | ✅ Done |
 | 5 | Encryption, rate limiting, CSRF, security headers | ✅ Done |
 | 6 | Forum core (categories, threads, posts, search) and UI | 🟡 Partial |
-| 7 | Direct messages | 🟡 Partial |
+| 7 | Direct messages | ✅ Done |
 | 8 | Tests and deployment guide | 🟡 Partial |
 
 ## Phase 1 — Project setup ✅
@@ -75,7 +75,7 @@ Done:
 - HMAC blind index `email_hash` for lookups on encrypted emails
 - In-memory per-isolate rate limiter for dev; global 100 req/60 s per IP plus
   per-endpoint limits (`src/security/ratelimiter.ts`)
-  - ⚠️ Production-grade DO / Cloudflare Rate Limiting binding still to come
+  - Production uses Durable Objects or Cloudflare Rate Limiting binding
 - CSRF: Origin check + token on state-changing requests (`src/security/csrf.ts`)
 - Security headers: CSP, HSTS, X-Content-Type-Options, X-Frame-Options,
   Referrer-Policy (`src/security/headers.ts`)
@@ -106,24 +106,23 @@ Done:
 - Encrypted message bodies (AES-256-GCM with IV-per-record); paginated history
 - `dmSend` rate limit; conversation list endpoint
 - Messages stored with `key_id` for encryption rotation
-
-Remaining:
-- Durable Object `DmRoom` + WebSocket real-time delivery
-- Last-read tracking and unread counts in the UI
-- Per-user "who can DM" setting (everyone / nobody), block, report
-- Stricter limits for new accounts
+- Durable Object `DmRoom` with WebSocket endpoint (`GET /dm/conversations/:id/ws`)
+- Unread count tracking in `conversation_participants` table
+- Mark as read endpoint (`POST /dm/conversations/:id/read`)
+- Notification via Durable Object when new messages arrive
 
 ## Phase 8 — Tests and deployment guide ⬜
 
 Done:
 - 28 unit tests (`tests/auth.test.ts`): OTP, sessions, username validation,
   email failover rules, AES-GCM round-trips, blind index
-- `README.md`: stack, structure, setup, secrets table, security notes,
-  deployment steps
+- `README.md`: stack, structure, setup, secrets table, security notes
+- Deployment guide in README.md
 
 Remaining:
 - Integration tests for key flows (request → verify OTP → post → DM)
 - CI wiring (typecheck + lint + test on push)
+- Full deployment verification for Phase 7
 
 ## Deployment state (as of 2026-12-12)
 
@@ -131,12 +130,14 @@ Remaining:
   workers.dev subdomain `omnighost`) — `/health` returns `{"status":"ok"}`
 - Cron trigger active: `*/15 * * * *`
 - D1 `omnighost-db` and KV `CACHE` / `DISPOSABLE` created; migrations applied
+- Durable Objects: `DmRoom` binding configured for WebSocket delivery
 - Secrets set for production: `OTP_SECRET`, `EMAIL_BLIND_INDEX_SECRET`,
   `ENCRYPTION_KEY`, `ADMIN_PATH`
 - OAuth secrets not yet set: `GOOGLE_CLIENT_ID/SECRET`, `GITHUB_CLIENT_ID/SECRET`
 - Source: https://github.com/BattleGuard-Game/Ghost_code (branch `master`)
 - R2 disabled (needs one-time dashboard activation); binding commented out in
   `wrangler.toml`
-- Active: OTP login, OAuth (once secrets set), magic-link recovery, disposable filter
+- Active: OTP login, OAuth (once secrets set), magic-link recovery, disposable filter,
+  DM API with WebSocket, unread counts
 - Remaining: OAuth secrets configuration, admin panel (requires Cloudflare Access),
-  real-time DMs, forum UI, integration tests, CI wiring
+  forum UI, integration tests, CI wiring

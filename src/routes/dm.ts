@@ -8,8 +8,8 @@ import { withRateLimit } from '../security/ratelimiter.js';
 
 type Env = {
   DB: D1Database;
-  EMAIL_BLIND_INDEX_SECRET?: string;
-  ENCRYPTION_KEY?: string;
+  ENCRYPTION_KEY: string;
+  DmRoom: DurableObjectNamespace;
 };
 
 const app = new Hono<{ Bindings: Env }>();
@@ -32,16 +32,21 @@ app.get('/conversations', async (c) => {
   if (!user) return c.json({ error: 'Authentication required' }, 401);
 
   const result = await c.env.DB.prepare(
-    `SELECT c.id, c.created_at, other.username AS other_user
+    `SELECT c.id, c.created_at, COALESCE(u.unread_count, 0) AS unread_count, other.username AS other_user
      FROM conversations c
      JOIN conversation_participants cp ON c.id = cp.conversation_id
      JOIN conversation_participants cp_other ON cp_other.conversation_id = c.id AND cp_other.user_id != cp.user_id
      JOIN users other ON other.id = cp_other.user_id
+     LEFT JOIN (
+       SELECT conversation_id, unread_count 
+       FROM conversation_participants 
+       WHERE user_id = ?
+     ) u ON u.conversation_id = c.id
      WHERE cp.user_id = ?
      ORDER BY c.created_at DESC`
   )
-    .bind(user.userId)
-    .all<{ id: string; created_at: string; other_user: string }>();
+    .bind(user.userId, user.userId)
+    .all<{ id: string; created_at: string; other_user: string; unread_count: number }>();
 
   return c.json(result.results ?? []);
 });
@@ -146,7 +151,30 @@ app.post('/conversations/:id/messages', withRateLimit('dmSend'), async (c) => {
     .bind(messageId, conversationId, user.userId, encryptedBody, 'k1')
     .run();
 
-  return c.json({ id: messageId }, 201);
+  // Increment unread count for the other participant
+  await db
+    .prepare(
+      `UPDATE conversation_participants 
+       SET unread_count = COALESCE(unread_count, 0) + 1
+       WHERE conversation_id = ? AND user_id != ?`
+    )
+    .bind(conversationId, user.userId)
+    .run();
+
+  // Notify via WebSocket if the other participant is connected
+    try {
+      const stub = c.env.DmRoom.idFromName(conversationId);
+      // Fetch the DO to trigger notification in its alarm handler
+      await c.env.DmRoom.get(stub).fetch(new Request('localhost', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ type: 'notify', messageId })
+      }));
+    } catch (e) {
+      // DO may not exist or not be bound in dev
+    }
+
+    return c.json({ id: messageId }, 201);
 });
 
 // Get messages (paginated, newest first)
@@ -182,7 +210,103 @@ app.get('/conversations/:id/messages', async (c) => {
     .bind(conversationId, limit, offset)
     .all<{ id: string; body: string; created_at: string; sender: string }>();
 
+  // Reset unread count for this conversation
+  await c.env.DB
+    .prepare(
+      `UPDATE conversation_participants 
+       SET unread_count = 0, last_read_at = CURRENT_TIMESTAMP
+       WHERE conversation_id = ? AND user_id = ?`
+    )
+    .bind(conversationId, user.userId)
+    .run();
+
   return c.json(messages.results ?? []);
+});
+
+// WebSocket endpoint for real-time DM delivery
+app.get('/conversations/:id/ws', async (c) => {
+  const user = await currentUser(c);
+  if (!user) {
+    return c.json({ error: 'Authentication required' }, 401);
+  }
+
+  const conversationId = c.req.param('id');
+  const db = c.env.DB;
+
+  // Verify user is a participant
+  const participant = await db
+    .prepare(
+      `SELECT conversation_id FROM conversation_participants
+       WHERE conversation_id = ? AND user_id = ?`
+    )
+    .bind(conversationId, user.userId)
+    .first();
+
+  if (!participant) {
+    return c.json({ error: 'Not a participant' }, 403);
+  }
+
+  // Get the Durable Object for this conversation
+  const stub = c.env.DmRoom.idFromName(conversationId);
+
+  // Upgrade to WebSocket
+  const wsPair = new WebSocketPair();
+  const [ws1, ws2] = [wsPair[0], wsPair[1]];
+
+  ws2.accept();
+
+  // Forward WebSocket messages to the DO
+  ws2.addEventListener('message', (event) => {
+    try {
+      const data = JSON.parse(event.data as string);
+      // Forward to DO via get(stub).fetch()
+      c.env.DmRoom.get(stub).fetch(new Request('localhost', {
+        method: 'POST',
+        body: JSON.stringify(data)
+      }));
+    } catch (e) {
+      // Ignore malformed messages
+    }
+  });
+
+  ws2.addEventListener('close', () => {
+    // DO will handle cleanup
+  });
+
+  return new Response(null, { status: 101, webSocket: ws1 });
+});
+
+// Mark conversation as read
+app.post('/conversations/:id/read', async (c) => {
+  const user = await currentUser(c);
+  if (!user) return c.json({ error: 'Authentication required' }, 401);
+
+  const conversationId = c.req.param('id');
+  const db = c.env.DB;
+
+  // Verify user is a participant
+  const participant = await db
+    .prepare(
+      `SELECT conversation_id FROM conversation_participants
+       WHERE conversation_id = ? AND user_id = ?`
+    )
+    .bind(conversationId, user.userId)
+    .first();
+
+  if (!participant) {
+    return c.json({ error: 'Not a participant' }, 403);
+  }
+
+  await db
+    .prepare(
+      `UPDATE conversation_participants 
+       SET unread_count = 0, last_read_at = CURRENT_TIMESTAMP
+       WHERE conversation_id = ? AND user_id = ?`
+    )
+    .bind(conversationId, user.userId)
+    .run();
+
+  return c.json({ success: true });
 });
 
 export default app;

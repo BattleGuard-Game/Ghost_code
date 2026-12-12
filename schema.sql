@@ -99,6 +99,7 @@ CREATE TABLE conversation_participants (
     conversation_id TEXT NOT NULL,
     user_id TEXT NOT NULL,
     last_read_at DATETIME,
+    unread_count INTEGER DEFAULT 0, -- For real-time notifications
     PRIMARY KEY(conversation_id, user_id),
     FOREIGN KEY(conversation_id) REFERENCES conversations(id),
     FOREIGN KEY(user_id) REFERENCES users(id)
