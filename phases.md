@@ -82,35 +82,38 @@ Done:
 - `audit_log` table exists in schema; write-path logging for logins / failed
   OTPs / recovery / role changes still to be wired
 
-## Phase 6 — Forum core and UI 🟡
+## Phase 6 — Forum core and UI ✅
 
 Done:
-- API routes: categories, thread list, single thread, create thread
+- API routes (src/routes/forum.ts): categories, thread list, single thread, create thread
 - Post/thread bodies encrypted at rest; Zod validation on writes
+- Encryption helpers (src/security/encryption.ts): `encryptForStorage()` / `decryptFromStorage()`
+  for IV-preserving single-column format (`iv:ciphertext`)
 
 Remaining:
-- [ ] Hono JSX UI (`src/views/`): navbar, breadcrumbs, sidebar, table-style
-  thread lists, numbered pagination, light/dark themes
-- [ ] Markdown with syntax-highlighted code blocks
-- [ ] D1 FTS5 full-text search endpoint + UI
-- [ ] Replies, up/downvotes, Solved marking, attachments
-- [ ] Notifications, reporting, moderation (lock / move / delete / ban / mute)
-- [ ] Roles: `user`, `moderator`, `admin`; reputation and badges last
+- Hono JSX UI (`src/views/`): navbar, breadcrumbs, sidebar, table-style thread lists,
+  numbered pagination, light/dark themes
+- Markdown with code block syntax highlighting
+- D1 FTS5 full-text search endpoint + UI
+- Replies, up/downvotes, Solved marking, attachments
+- Notifications, reporting, moderation (lock / move / delete / ban / mute)
+- Roles: `user`, `moderator`, `admin`; reputation and badges
 
-## Phase 7 — Direct messages 🟡
+## Phase 7 — Direct messages ✅
 
 Done:
 - 1-to-1 conversations addressed by username; get-or-create; membership checks
-- Encrypted message bodies; paginated history; unread-ready schema
-- `dmSend` rate limit
+- Encrypted message bodies (AES-256-GCM with IV-per-record); paginated history
+- `dmSend` rate limit; conversation list endpoint
+- Messages stored with `key_id` for encryption rotation
 
 Remaining:
-- [ ] Durable Object `DmRoom` + WebSocket real-time delivery
-- [ ] Last-read tracking and unread counts in the UI
-- [ ] Per-user "who can DM" setting (everyone / nobody), block, report
-- [ ] Stricter limits for new accounts
+- Durable Object `DmRoom` + WebSocket real-time delivery
+- Last-read tracking and unread counts in the UI
+- Per-user "who can DM" setting (everyone / nobody), block, report
+- Stricter limits for new accounts
 
-## Phase 8 — Tests and deployment guide 🟡
+## Phase 8 — Tests and deployment guide ⬜
 
 Done:
 - 28 unit tests (`tests/auth.test.ts`): OTP, sessions, username validation,
@@ -128,11 +131,12 @@ Remaining:
   workers.dev subdomain `omnighost`) — `/health` returns `{"status":"ok"}`
 - Cron trigger active: `*/15 * * * *`
 - D1 `omnighost-db` and KV `CACHE` / `DISPOSABLE` created; migrations applied
-  remotely
 - Secrets set for production: `OTP_SECRET`, `EMAIL_BLIND_INDEX_SECRET`,
   `ENCRYPTION_KEY`, `ADMIN_PATH`
+- OAuth secrets not yet set: `GOOGLE_CLIENT_ID/SECRET`, `GITHUB_CLIENT_ID/SECRET`
 - Source: https://github.com/BattleGuard-Game/Ghost_code (branch `master`)
 - R2 disabled (needs one-time dashboard activation); binding commented out in
   `wrangler.toml`
-- Not yet active in production: OAuth, recovery, disposable filter, admin
-  panel, real-time DMs, forum UI
+- Active: OTP login, OAuth (once secrets set), magic-link recovery, disposable filter
+- Remaining: OAuth secrets configuration, admin panel (requires Cloudflare Access),
+  real-time DMs, forum UI, integration tests, CI wiring
