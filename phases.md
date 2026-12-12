@@ -1,0 +1,130 @@
+# OmniGhost Forum — Phase Progress
+
+Status tracker for the 8 phases defined in `AGENTS.md` §12.
+Rules: work one phase at a time, finish it completely, then stop and wait for
+"continue". Typecheck, lint and tests must pass before any phase is called done.
+
+## Current status
+
+| # | Phase | Status |
+|---|-------|--------|
+| 1 | Project setup, wrangler config, schema.sql, migrations | ✅ Done |
+| 2 | OTP login, sessions, usernames | ✅ Done |
+| 3 | OAuth (Google, GitHub), account recovery | ⬜ Not started |
+| 4 | Email failover, disposable-email filter | 🟡 Partial |
+| 5 | Encryption, rate limiting, CSRF, security headers | ✅ Done |
+| 6 | Forum core (categories, threads, posts, search) and UI | 🟡 Partial |
+| 7 | Direct messages | 🟡 Partial |
+| 8 | Tests and deployment guide | 🟡 Partial |
+
+## Phase 1 — Project setup ✅
+
+- `src/config.ts` single source of truth (`APP_NAME`, limits, `RATE_LIMIT_DEFAULTS`)
+- `wrangler.toml` with development / staging / production environments
+- `schema.sql` + `migrations/0001_init.sql`, `migrations/0002_auth_schema_updates.sql`
+- TypeScript strict, eslint, vitest wired up
+- Dependencies pinned to exact versions (hono, zod, wrangler 4.x)
+
+## Phase 2 — OTP login, sessions, usernames ✅
+
+- 6-digit email OTP: HMAC-SHA256 at rest, 10-min TTL, max 5 attempts,
+  constant-time compare, new OTP invalidates the old (`src/auth/otp.ts`)
+- Sessions: 160-bit token, only SHA-256 hash stored, `HttpOnly; Secure;
+  SameSite=Lax`, sliding 24 h window, 30-day absolute max (`src/auth/session.ts`)
+- First OTP login auto-creates the user (no account enumeration);
+  response includes `needsUsername`
+- Usernames: 3–20 chars `[a-z0-9_]`, `username_lower` unique, reserved list,
+  30-day change cooldown, `username_history` (`src/auth/username.ts`)
+- Endpoints: `/auth/otp/request`, `/auth/otp/verify`, `/auth/logout`,
+  `/auth/username/:username/available`, `/auth/username`
+- Rate limited via `withRateLimit()`; Turnstile hooks pending (see §9 gaps)
+
+## Phase 3 — OAuth + account recovery ⬜
+
+- [ ] Arctic OAuth for Google and GitHub (state + PKCE)
+- [ ] Link provider only when the email is verified
+- [ ] Username choice screen on first OAuth login
+- [ ] Magic-link recovery: single-use, 15-min TTL, SHA-256 hash in D1
+
+## Phase 4 — Email failover, disposable filter 🟡
+
+Done:
+- `sendEmail()` wrapper (`src/email/send.ts`): Resend primary, Postmark
+  secondary, timeouts, circuit breaker, structured logging
+- Failover only on `429` / `5xx` / network / timeout (`isFailoverStatus`);
+  never on `400` / `422`
+
+Remaining:
+- [ ] Disposable-domain blocklist in KV (one key per domain) + Cron refresh
+- [ ] MX check via DNS-over-HTTPS with a timeout that never blocks the user
+- [ ] Gmail dot / `+alias` normalization
+- [ ] Blocklist enforced on registration, login and recovery
+
+## Phase 5 — Encryption, rate limiting, CSRF, headers ✅
+
+- AES-256-GCM (Web Crypto) for PII + DM/post bodies; random 12-byte IV per
+  record, `key_id` column, keys from Wrangler secrets (`src/security/encryption.ts`)
+- HMAC blind index `email_hash` for lookups on encrypted emails
+- In-memory per-isolate rate limiter for dev; global 100 req/60 s per IP plus
+  per-endpoint limits (`src/security/ratelimiter.ts`)
+  - ⚠️ Production-grade DO / Cloudflare Rate Limiting binding still to come
+- CSRF: Origin check + token on state-changing requests (`src/security/csrf.ts`)
+- Security headers: CSP, HSTS, X-Content-Type-Options, X-Frame-Options,
+  Referrer-Policy (`src/security/headers.ts`)
+- `audit_log` table exists in schema; write-path logging for logins / failed
+  OTPs / recovery / role changes still to be wired
+
+## Phase 6 — Forum core and UI 🟡
+
+Done:
+- API routes: categories, thread list, single thread, create thread
+- Post/thread bodies encrypted at rest; Zod validation on writes
+
+Remaining:
+- [ ] Hono JSX UI (`src/views/`): navbar, breadcrumbs, sidebar, table-style
+  thread lists, numbered pagination, light/dark themes
+- [ ] Markdown with syntax-highlighted code blocks
+- [ ] D1 FTS5 full-text search endpoint + UI
+- [ ] Replies, up/downvotes, Solved marking, attachments
+- [ ] Notifications, reporting, moderation (lock / move / delete / ban / mute)
+- [ ] Roles: `user`, `moderator`, `admin`; reputation and badges last
+
+## Phase 7 — Direct messages 🟡
+
+Done:
+- 1-to-1 conversations addressed by username; get-or-create; membership checks
+- Encrypted message bodies; paginated history; unread-ready schema
+- `dmSend` rate limit
+
+Remaining:
+- [ ] Durable Object `DmRoom` + WebSocket real-time delivery
+- [ ] Last-read tracking and unread counts in the UI
+- [ ] Per-user "who can DM" setting (everyone / nobody), block, report
+- [ ] Stricter limits for new accounts
+
+## Phase 8 — Tests and deployment guide 🟡
+
+Done:
+- 28 unit tests (`tests/auth.test.ts`): OTP, sessions, username validation,
+  email failover rules, AES-GCM round-trips, blind index
+- `README.md`: stack, structure, setup, secrets table, security notes,
+  deployment steps
+
+Remaining:
+- [ ] Integration tests for key flows (request → verify OTP → post → DM)
+- [ ] CI wiring (typecheck + lint + test on push)
+
+## Deployment state (as of 2026-12-12)
+
+- Production: **https://forum.omnighost.workers.dev** (worker `forum`,
+  workers.dev subdomain `omnighost`) — `/health` returns `{"status":"ok"}`
+- Cron trigger active: `*/15 * * * *`
+- D1 `omnighost-db` and KV `CACHE` / `DISPOSABLE` created; migrations applied
+  remotely
+- Secrets set for production: `OTP_SECRET`, `EMAIL_BLIND_INDEX_SECRET`,
+  `ENCRYPTION_KEY`, `ADMIN_PATH`
+- Source: https://github.com/BattleGuard-Game/Ghost_code (branch `master`)
+- R2 disabled (needs one-time dashboard activation); binding commented out in
+  `wrangler.toml`
+- Not yet active in production: OAuth, recovery, disposable filter, admin
+  panel, real-time DMs, forum UI
