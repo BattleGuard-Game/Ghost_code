@@ -170,7 +170,7 @@ app.post('/conversations/:id/messages', withRateLimit('dmSend'), async (c) => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ type: 'notify', messageId })
       }));
-    } catch (e) {
+    } catch {
       // DO may not exist or not be bound in dev
     }
 
@@ -264,7 +264,7 @@ app.get('/conversations/:id/ws', async (c) => {
         method: 'POST',
         body: JSON.stringify(data)
       }));
-    } catch (e) {
+    } catch {
       // Ignore malformed messages
     }
   });

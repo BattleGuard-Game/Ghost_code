@@ -4,7 +4,6 @@ import { csrf } from './security/csrf.js';
 import { rateLimiter } from './security/ratelimiter.js';
 import { securityHeaders } from './security/headers.js';
 import { ADMIN_PATH } from './config.js';
-import { DmRoom } from './durable/DmRoom.js';
 
 // Create app with proper bindings type
 type Bindings = {
