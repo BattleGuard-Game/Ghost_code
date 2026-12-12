@@ -42,6 +42,10 @@ app.get('/categories', async (c) => {
   const user = await currentUser(c);
   
   const content = `
+    <style>
+      .category-list { max-width: 600px; }
+      .category-item { margin-bottom: 1rem; }
+    </style>
     <h1>Categories</h1>
     ${categories.length === 0 
       ? '<p>No categories yet.</p>'
@@ -75,20 +79,23 @@ app.get('/:categorySlug/threads', async (c) => {
     return c.json({ error: 'Category not found' }, 404);
   }
 
+  const user = await currentUser(c);
+  const userId = user?.userId;
+
   const result = await c.env.DB.prepare(
-    `SELECT t.id, t.title, t.created_at, t.locked, t.solved,
-            u.username AS author,
-            COUNT(p.id) AS replies,
-            (SELECT created_at FROM posts p2 
-             WHERE p2.thread_id = t.id 
-             ORDER BY created_at DESC LIMIT 1) AS last_post_time
-     FROM threads t
-     JOIN users u ON t.author_id = u.id
-     LEFT JOIN posts p ON t.id = p.thread_id
-     WHERE t.category_id = (SELECT id FROM categories WHERE slug = ? LIMIT 1)
-     GROUP BY t.id
-     ORDER BY t.created_at DESC
-     LIMIT 50`
+    `SELECT t.id, t.title, t.created_at, t.locked, t.solved, t.karma,
+             u.username AS author,
+             COUNT(p.id) AS replies,
+             (SELECT created_at FROM posts p2 
+              WHERE p2.thread_id = t.id 
+              ORDER BY created_at DESC LIMIT 1) AS last_post_time
+      FROM threads t
+      JOIN users u ON t.author_id = u.id
+      LEFT JOIN posts p ON t.id = p.thread_id
+      WHERE t.category_id = (SELECT id FROM categories WHERE slug = ? LIMIT 1)
+      GROUP BY t.id
+      ORDER BY t.karma DESC, t.created_at DESC
+      LIMIT 50`
   )
     .bind(categorySlug)
     .all<{
@@ -100,16 +107,48 @@ app.get('/:categorySlug/threads', async (c) => {
       author: string;
       replies: number;
       last_post_time: string | null;
+      karma: number | null;
     }>();
 
-  const threads = result.results?.map(t => ({
-    ...t,
-    last_post: t.last_post_time ? { id: '', username: t.author, created_at: t.last_post_time } : null
-  })) ?? [];
+  // Get user votes for each thread
+  const threads = await Promise.all(
+    (result.results ?? []).map(async (t) => {
+      let userVote: number | null = null;
+      if (userId) {
+        const vote = await c.env.DB.prepare(
+          `SELECT vote_type FROM votes WHERE user_id = ? AND thread_id = ?`
+        )
+          .bind(userId, t.id)
+          .first<{ vote_type: number }>();
+        userVote = vote?.vote_type ?? null;
+      }
+      return {
+        id: t.id,
+        title: t.title,
+        created_at: t.created_at,
+        locked: t.locked,
+        solved: t.solved,
+        author: t.author,
+        replies: t.replies,
+        last_post: t.last_post_time ? { id: '', username: t.author, created_at: t.last_post_time } : null,
+        karma: t.karma ?? 0,
+        user_vote: userVote,
+      };
+    })
+  );
 
-  const user = await currentUser(c);
-  
   const content = `
+    <style>
+      .thread-row:hover { background: #f5f5f5; }
+      .karma-positive { color: #28a745; }
+      .karma-negative { color: #dc3545; }
+      .karma-neutral { color: #666; }
+      .vote-up:hover { background: #e6f0ff; }
+      .vote-down:hover { background: #ffe6e6; }
+      table { width: 100%; border-collapse: collapse; }
+      th, td { padding: 0.75rem 0.5rem; }
+      th { text-align: left; border-bottom: 2px solid #333; }
+    </style>
     <h1>${escapeHtml(category.name)}</h1>
     <p style="margin-bottom:0.5rem;"><a href="/categories">← Back to categories</a></p>
     ${threads.length === 0 
@@ -118,10 +157,10 @@ app.get('/:categorySlug/threads', async (c) => {
         <table>
           <thead>
             <tr>
-              <th style="width:40%;">Title</th>
+              <th style="width:60px;">Vote</th>
+              <th style="width:70%;">Title</th>
               <th style="width:15%;">Author</th>
               <th style="width:10%;">Replies</th>
-              <th style="width:15%;">Status</th>
               <th style="width:20%;">Last Post</th>
             </tr>
           </thead>
@@ -142,7 +181,7 @@ app.get('/thread/:id', async (c) => {
   const threadId = c.req.param('id');
 
   const thread = await c.env.DB.prepare(
-    `SELECT t.id, t.title, t.created_at, t.locked, t.solved, u.username AS author
+    `SELECT t.id, t.title, t.created_at, t.locked, t.solved, t.karma, u.username AS author
      FROM threads t
      JOIN users u ON t.author_id = u.id
      WHERE t.id = ?`
@@ -155,6 +194,7 @@ app.get('/thread/:id', async (c) => {
       locked: number;
       solved: number;
       author: string;
+      karma: number | null;
     }>();
 
   if (!thread) {
@@ -171,19 +211,54 @@ app.get('/thread/:id', async (c) => {
     .first<{ name: string; slug: string }>();
 
   const posts = await c.env.DB.prepare(
-    `SELECT p.id, p.body, p.key_id, p.created_at, u.username AS author
+    `SELECT p.id, p.body, p.key_id, p.created_at, u.username AS author, p.karma
      FROM posts p
      JOIN users u ON p.author_id = u.id
      WHERE p.thread_id = ?
      ORDER BY p.created_at ASC`
   )
     .bind(threadId)
-    .all<{ id: string; body: string; key_id: string; created_at: string; author: string }>();
-
+    .all<{ id: string; body: string; key_id: string; created_at: string; author: string; karma: number | null }>();
+  
   const user = await currentUser(c);
+  const userId = user?.userId;
+
+  // Get user votes for posts and format posts with karma/votes
+  const formattedPosts = await Promise.all(
+    (posts.results ?? []).map(async (p) => {
+      let userVote: number | null = null;
+      if (userId) {
+        const vote = await c.env.DB.prepare(
+          `SELECT vote_type FROM votes WHERE user_id = ? AND post_id = ?`
+        )
+          .bind(userId, p.id)
+          .first<{ vote_type: number }>();
+        userVote = vote?.vote_type ?? null;
+      }
+      return {
+        id: p.id,
+        body: p.body,
+        key_id: p.key_id,
+        created_at: p.created_at,
+        author: p.author,
+        karma: p.karma ?? 0,
+        user_vote: userVote,
+      };
+    })
+  );
+
   const formatDate = (date: string) => new Date(date).toLocaleDateString();
   
   const content = `
+    <style>
+      .post { border:1px solid #ddd;border-radius:2px;margin-bottom:1rem;overflow:hidden;background:#fff;display:flex; }
+      .post-header { background:#fafafa;border-bottom:1px solid #eee;padding:0.75rem 1rem;flex:1; }
+      .post-author { font-weight:500;color:#222; }
+      .post-time { color:#666;font-size:0.8rem;margin-left:0.5rem; }
+      .post-body { line-height:1.6;color:#333;flex:1; padding:0.75rem 1rem; }
+      pre { background:#f5f5f5;padding:0.75rem;border-radius:2px;overflow-x:auto; }
+      code { font-family:Consolas,Monaco,monospace; }
+    </style>
     <h1>${escapeHtml(thread.title)}</h1>
     <p style="margin-bottom:0.5rem;">
       <a href="/categories/${escapeHtml(category?.slug || 'general')}/threads">← Back to ${escapeHtml(category?.name || 'General')}</a>
@@ -191,13 +266,13 @@ app.get('/thread/:id', async (c) => {
     
     <div style="margin-bottom:1rem;font-size:0.9rem;color:#666;">
       Started by ${escapeHtml(thread.author)} on ${formatDate(thread.created_at)}
-      ${thread.solved ? '<span style="margin-left:0.5rem;">(Solved)</span>' : ''}
-      ${thread.locked ? '<span style="margin-left:0.5rem;">(Locked)</span>' : ''}
+      ${thread.solved ? '<span style="margin-left:0.5rem;color:#28a745;font-weight:500;">(Solved)</span>' : ''}
+      ${thread.locked ? '<span style="margin-left:0.5rem;color:#dc3545;font-weight:500;">(Locked)</span>' : ''}
     </div>
 
-    ${posts.results?.length === 0 
+    ${formattedPosts.length === 0 
       ? '<p>No posts yet.</p>'
-      : posts.results.map(p => renderPostRow(p)).join('')}
+      : formattedPosts.map(p => renderPostRow(p)).join('')}
 
     ${user && !thread.locked ? `
       <form action="/thread/${escapeHtml(threadId)}/posts" method="POST" style="margin-top:1rem;">
@@ -271,6 +346,127 @@ app.post('/:categorySlug/threads', async (c) => {
   ]);
 
   return c.json({ id: threadId }, 201);
+});
+
+// --- Voting endpoints (POST only for CSRF protection) ---
+
+// Vote on a thread
+app.post('/vote/thread/:threadId', async (c) => {
+  const threadId = c.req.param('threadId');
+  const user = await currentUser(c);
+  if (!user) return c.json({ error: 'Authentication required' }, 401);
+  
+  const formData = await c.req.formData();
+  const voteStr = formData.get('vote');
+  const voteType = voteStr === '1' ? 1 : (voteStr === '-1' ? -1 : 0);
+  
+  if (voteType === 0) return c.json({ error: 'Invalid vote' }, 400);
+  
+  // Use inline vote logic to avoid import issues
+  const voteId = crypto.randomUUID();
+  const now = Date.now();
+
+  const existing = await c.env.DB.prepare(
+    `SELECT id FROM votes WHERE user_id = ? AND thread_id = ?`
+  )
+    .bind(user.userId, threadId)
+    .first<{ id: string }>();
+
+  if (existing) {
+    const oldVote = await c.env.DB.prepare(
+      `SELECT vote_type FROM votes WHERE id = ?`
+    )
+      .bind(existing.id)
+      .first<{ vote_type: number }>();
+
+    if (oldVote) {
+      await c.env.DB.batch([
+        c.env.DB.prepare(
+          `UPDATE votes SET vote_type = ?, created_at = ? WHERE id = ?`
+        ).bind(voteType, new Date(now).toISOString(), existing.id),
+        c.env.DB.prepare(
+          `UPDATE threads SET karma = COALESCE(karma, 0) + ? - ? 
+           WHERE id = ?`
+        ).bind(voteType, oldVote.vote_type, threadId),
+      ]);
+    }
+  } else {
+    await c.env.DB
+      .prepare(
+        `INSERT INTO votes (id, user_id, thread_id, vote_type, created_at) 
+         VALUES (?, ?, ?, ?, ?)`
+      )
+      .bind(voteId, user.userId, threadId, voteType, new Date(now).toISOString())
+      .run();
+    
+    await c.env.DB.prepare(
+      `UPDATE threads SET karma = COALESCE(karma, 0) + ? 
+       WHERE id = ?`
+    )
+      .bind(voteType, threadId)
+      .run();
+  }
+  
+  return c.json({ success: true });
+});
+
+// Vote on a post
+app.post('/vote/post/:postId', async (c) => {
+  const postId = c.req.param('postId');
+  const user = await currentUser(c);
+  if (!user) return c.json({ error: 'Authentication required' }, 401);
+  
+  const formData = await c.req.formData();
+  const voteStr = formData.get('vote');
+  const voteType = voteStr === '1' ? 1 : (voteStr === '-1' ? -1 : 0);
+  
+  if (voteType === 0) return c.json({ error: 'Invalid vote' }, 400);
+
+  const voteId = crypto.randomUUID();
+  const now = Date.now();
+
+  const existing = await c.env.DB.prepare(
+    `SELECT id FROM votes WHERE user_id = ? AND post_id = ?`
+  )
+    .bind(user.userId, postId)
+    .first<{ id: string }>();
+
+  if (existing) {
+    const oldVote = await c.env.DB.prepare(
+      `SELECT vote_type FROM votes WHERE id = ?`
+    )
+      .bind(existing.id)
+      .first<{ vote_type: number }>();
+
+    if (oldVote) {
+      await c.env.DB.batch([
+        c.env.DB.prepare(
+          `UPDATE votes SET vote_type = ?, created_at = ? WHERE id = ?`
+        ).bind(voteType, new Date(now).toISOString(), existing.id),
+        c.env.DB.prepare(
+          `UPDATE posts SET karma = COALESCE(karma, 0) + ? - ? 
+           WHERE id = ?`
+        ).bind(voteType, oldVote.vote_type, postId),
+      ]);
+    }
+  } else {
+    await c.env.DB
+      .prepare(
+        `INSERT INTO votes (id, user_id, post_id, vote_type, created_at) 
+         VALUES (?, ?, ?, ?, ?)`
+      )
+      .bind(voteId, user.userId, postId, voteType, new Date(now).toISOString())
+      .run();
+    
+    await c.env.DB.prepare(
+      `UPDATE posts SET karma = COALESCE(karma, 0) + ? 
+       WHERE id = ?`
+    )
+      .bind(voteType, postId)
+      .run();
+  }
+  
+  return c.json({ success: true });
 });
 
 // Helper function for HTML escaping

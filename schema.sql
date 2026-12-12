@@ -9,6 +9,7 @@ CREATE TABLE users (
     email_key_id TEXT NOT NULL, -- encryption key used, for rotation
     email_hash TEXT NOT NULL UNIQUE, -- HMAC blind index for lookup
     role TEXT NOT NULL DEFAULT 'user', -- user, moderator, admin
+    karma INTEGER DEFAULT 0, -- User's total karma (sum of post karma)
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
@@ -73,9 +74,26 @@ CREATE TABLE threads (
     title TEXT NOT NULL,
     locked INTEGER DEFAULT 0,
     solved INTEGER DEFAULT 0,
+    karma INTEGER DEFAULT 0, -- Net upvotes (Reddit-style)
+    view_count INTEGER DEFAULT 0,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY(category_id) REFERENCES categories(id),
     FOREIGN KEY(author_id) REFERENCES users(id)
+);
+
+CREATE TABLE post_flairs (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    description TEXT,
+    color TEXT, -- For UI display
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE thread_flairs (
+    thread_id TEXT PRIMARY KEY,
+    flair_id TEXT NOT NULL,
+    FOREIGN KEY(thread_id) REFERENCES threads(id) ON DELETE CASCADE,
+    FOREIGN KEY(flair_id) REFERENCES post_flairs(id) ON DELETE CASCADE
 );
 
 CREATE TABLE posts (
@@ -84,9 +102,27 @@ CREATE TABLE posts (
     author_id TEXT NOT NULL,
     body TEXT NOT NULL, -- Encrypted
     key_id TEXT NOT NULL, -- For encryption rotation
+    parent_post_id TEXT, -- For nested replies
+    karma INTEGER DEFAULT 0, -- Net upvotes
+    view_count INTEGER DEFAULT 0,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY(thread_id) REFERENCES threads(id),
-    FOREIGN KEY(author_id) REFERENCES users(id)
+    FOREIGN KEY(author_id) REFERENCES users(id),
+    FOREIGN KEY(parent_post_id) REFERENCES posts(id)
+);
+
+CREATE TABLE votes (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    thread_id TEXT, -- NULL for post votes
+    post_id TEXT,   -- NULL for thread votes
+    vote_type INTEGER NOT NULL, -- 1 for upvote, -1 for downvote
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(user_id, thread_id),  -- One vote per user per thread
+    UNIQUE(user_id, post_id),   -- One vote per user per post
+    FOREIGN KEY(thread_id) REFERENCES threads(id) ON DELETE CASCADE,
+    FOREIGN KEY(post_id) REFERENCES posts(id) ON DELETE CASCADE,
+    FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
 -- DMs
@@ -135,4 +171,7 @@ CREATE INDEX idx_recovery_tokens_user_id ON recovery_tokens(user_id);
 CREATE INDEX idx_recovery_tokens_expires_at ON recovery_tokens(expires_at);
 CREATE INDEX idx_threads_category_id ON threads(category_id);
 CREATE INDEX idx_posts_thread_id ON posts(thread_id);
+CREATE INDEX idx_posts_parent_thread_id ON posts(parent_post_id, thread_id);
+CREATE INDEX idx_votes_thread_id ON votes(thread_id);
+CREATE INDEX idx_votes_post_id ON votes(post_id);
 CREATE INDEX idx_messages_conversation_id ON messages(conversation_id);
