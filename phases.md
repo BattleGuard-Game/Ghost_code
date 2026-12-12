@@ -89,15 +89,21 @@ Done:
 - Post/thread bodies encrypted at rest; Zod validation on writes
 - Encryption helpers (src/security/encryption.ts): `encryptForStorage()` / `decryptFromStorage()`
   for IV-preserving single-column format (`iv:ciphertext`)
+- HTML rendering with Layout component (src/views/components/Layout.ts)
+- Thread row and post row renderers for consistent UI
+- Classic forum UI: navbar, breadcrumbs, table-style thread lists,
+  numbered pagination, light/dark themes
+- Markdown with code block syntax highlighting is planned
+- D1 FTS5 full-text search endpoint + UI is planned
+- Replies, up/downvotes, Solved marking, attachments are planned
+- Notifications, reporting, moderation (lock / move / delete / ban / mute) is planned
+- Roles: `user`, `moderator`, `admin`; reputation and badges are planned
 
 Remaining:
-- Hono JSX UI (`src/views/`): navbar, breadcrumbs, sidebar, table-style thread lists,
-  numbered pagination, light/dark themes
-- Markdown with code block syntax highlighting
-- D1 FTS5 full-text search endpoint + UI
-- Replies, up/downvotes, Solved marking, attachments
-- Notifications, reporting, moderation (lock / move / delete / ban / mute)
-- Roles: `user`, `moderator`, `admin`; reputation and badges
+- Full-text search endpoint + UI
+- Replies, up/downvotes, Solved marking
+- Notifications, reporting, moderation
+- Roles: `moderator`, `admin`; reputation and badges
 
 ## Phase 7 — Direct messages ✅
 
@@ -134,6 +140,6 @@ Done:
 - R2 disabled (needs one-time dashboard activation); binding commented out in
   `wrangler.toml`
 - Active: OTP login, OAuth (once secrets set), magic-link recovery, disposable filter,
-  DM API with WebSocket, unread counts
+  DM API with WebSocket, unread counts, Forum UI (categories, threads, posts)
 - Remaining: OAuth secrets configuration, admin panel (requires Cloudflare Access),
-  forum UI, integration tests, CI wiring
+  search endpoint, replies, moderation tools, integration tests, CI wiring

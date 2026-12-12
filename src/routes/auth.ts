@@ -1,4 +1,4 @@
-// Auth routes - OTP login, sessions
+// Auth routes - OTP login, sessions (with HTML rendering)
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { generateOTP, verifyOTP } from '../auth/otp.js';
@@ -9,6 +9,7 @@ import {
 import {
   createSession,
   deleteSession,
+  verifySession,
   verifySessionToken,
 } from '../auth/session.js';
 import { checkUsernameAvailability, setUsername } from '../auth/username.js';
@@ -19,6 +20,7 @@ import {
 import { withRateLimit } from '../security/ratelimiter.js';
 import { logAudit, requesterIp } from '../security/audit.js';
 import { isDisposableEmail } from '../security/disposable.js';
+import { renderLayout } from '../views/components/Layout.js';
 
 type Env = {
   DB: D1Database;
@@ -30,6 +32,50 @@ type Env = {
 
 const app = new Hono<{ Bindings: Env }>();
 
+// Resolve the current user from the session cookie.
+async function currentUser(
+  c: { req: { header: (name: string) => string | undefined }; env: Env }
+): Promise<{ userId: string; username: string | null } | null> {
+  const token = getSessionCookie(c.req.header('Cookie'));
+  if (!token) return null;
+  const user = await verifySession({ env: c.env }, token);
+  if (!user) return null;
+  return { userId: user.userId, username: user.username };
+}
+
+// Helper function for HTML escaping
+function escapeHtml(unsafe: string): string {
+  return unsafe
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#039;');
+}
+
+// --- Login (OTP Request) Page ---
+app.get('/login', async (c) => {
+  const user = await currentUser(c);
+  return new Response(renderLayout({
+    children: `
+      <h1>Login</h1>
+      <p>Enter your email to receive a 6-digit code.</p>
+      <form action="/auth/otp/request" method="POST">
+        <input type="hidden" name="_csrf_token" value="placeholder" />
+        <div style="margin-bottom:1rem;">
+          <label for="email" style="display:block;margin-bottom:0.25rem;">Email:</label>
+          <input type="email" id="email" name="email" required autocomplete="email" 
+                 style="width:100%;padding:0.5rem;border:1px solid #ccc;" />
+        </div>
+        <button type="submit" style="display:inline-block;padding:0.5rem 1.25rem;background:#0066cc;color:#fff;border:none;border-radius:2px;cursor:pointer;">Send OTP</button>
+      </form>
+    `,
+    user
+  }), {
+    headers: { 'Content-Type': 'text/html; charset=utf-8' }
+  });
+});
+
 // --- OTP Request ---
 const otpRequestSchema = z.object({
   email: z.string().email(),
@@ -37,7 +83,7 @@ const otpRequestSchema = z.object({
 });
 
 app.post('/otp/request', withRateLimit('otpRequest'), async (c) => {
-  const body = await c.req.json().catch(() => null);
+  const body = await c.req.formData().catch(() => null) || await c.req.json().catch(() => null);
   const result = otpRequestSchema.safeParse(body);
 
   if (!result.success) {
@@ -73,7 +119,7 @@ const otpVerifySchema = z.object({
 });
 
 app.post('/otp/verify', withRateLimit('otpVerify'), async (c) => {
-  const body = await c.req.json().catch(() => null);
+  const body = await c.req.formData().catch(() => null) || await c.req.json().catch(() => null);
   const result = otpVerifySchema.safeParse(body);
 
   if (!result.success) {
@@ -85,7 +131,26 @@ app.post('/otp/verify', withRateLimit('otpVerify'), async (c) => {
   try {
     const valid = await verifyOTP({ env: c.env }, email, otp);
     if (!valid) {
-      return c.json({ error: 'Invalid or expired OTP' }, 401);
+      // Render error page
+      const user = await currentUser(c);
+      return new Response(renderLayout({
+        children: `
+          <h1>Login</h1>
+          <p style="color:#c00;">Invalid or expired OTP</p>
+          <form action="/auth/otp/request" method="POST">
+            <input type="hidden" name="_csrf_token" value="placeholder" />
+            <div style="margin-bottom:1rem;">
+              <label for="email" style="display:block;margin-bottom:0.25rem;">Email:</label>
+              <input type="email" id="email" name="email" value="${escapeHtml(email)}" required autocomplete="email" 
+                     style="width:100%;padding:0.5rem;border:1px solid #ccc;" />
+            </div>
+            <button type="submit">Resend OTP</button>
+          </form>
+        `,
+        user
+      }), {
+        headers: { 'Content-Type': 'text/html; charset=utf-8' }
+      });
     }
 
     return await createSession({ env: c.env }, email);
@@ -96,13 +161,35 @@ app.post('/otp/verify', withRateLimit('otpVerify'), async (c) => {
 });
 
 // --- Account Recovery: request magic link (recovery ONLY, never login) ---
+app.get('/recovery', async (c) => {
+  const user = await currentUser(c);
+  return new Response(renderLayout({
+    children: `
+      <h1>Account Recovery</h1>
+      <p>Enter your email to receive a recovery link.</p>
+      <form action="/recovery/request" method="POST">
+        <input type="hidden" name="_csrf_token" value="placeholder" />
+        <div style="margin-bottom:1rem;">
+          <label for="email" style="display:block;margin-bottom:0.25rem;">Email:</label>
+          <input type="email" id="email" name="email" required autocomplete="email" 
+                 style="width:100%;padding:0.5rem;border:1px solid #ccc;" />
+        </div>
+        <button type="submit">Send Recovery Link</button>
+      </form>
+    `,
+    user
+  }), {
+    headers: { 'Content-Type': 'text/html; charset=utf-8' }
+  });
+});
+
 const recoveryRequestSchema = z.object({
   email: z.string().email(),
   turnstileToken: z.string().optional(),
 });
 
 app.post('/recovery/request', withRateLimit('recoveryRequest'), async (c) => {
-  const body = await c.req.json().catch(() => null);
+  const body = await c.req.formData().catch(() => null) || await c.req.json().catch(() => null);
   const result = recoveryRequestSchema.safeParse(body);
 
   // Identical response for invalid input, unknown email and send failure.
@@ -125,14 +212,12 @@ app.post('/recovery/request', withRateLimit('recoveryRequest'), async (c) => {
   }
 
   try {
-    const { delivered } = await requestRecoveryLink({ env: c.env }, email);
+    await requestRecoveryLink({ env: c.env }, email);
     await logAudit(c.env, {
       event: 'auth.recovery.requested',
       ip: requesterIp(c.req.raw.headers),
-      details: { delivered },
     });
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  } catch (error) {
+  } catch {
     // send failure or unknown email — still send identical response
   }
 
@@ -170,7 +255,7 @@ app.post('/logout', async (c) => {
   }
   const response = c.json({ message: 'Logged out' });
   response.headers.set('Set-Cookie', buildClearSessionCookie());
-  return response;
+  return response as Response;
 });
 
 // --- Username Availability Check ---
@@ -186,7 +271,7 @@ const usernameSetSchema = z.object({
 });
 
 app.post('/username', async (c) => {
-  const body = await c.req.json().catch(() => null);
+  const body = await c.req.formData().catch(() => null) || await c.req.json().catch(() => null);
   const result = usernameSetSchema.safeParse(body);
 
   if (!result.success) {
@@ -211,6 +296,36 @@ app.post('/username', async (c) => {
   }
 
   return c.json({ message: 'Username set' });
+});
+
+// --- Username Choice Page (for OAuth users) ---
+app.get('/username', async (c) => {
+  const user = await currentUser(c);
+  if (!user) {
+    return c.redirect('/login');
+  }
+  
+  return new Response(renderLayout({
+    children: `
+      <h1>Choose a Username</h1>
+      <p>You need to choose a username to post on the forum.</p>
+      <form action="/auth/username" method="POST">
+        <input type="hidden" name="_csrf_token" value="placeholder" />
+        <div style="margin-bottom:1rem;">
+          <label for="username" style="display:block;margin-bottom:0.25rem;">Username:</label>
+          <input type="text" id="username" name="username" required pattern="[a-z0-9_]{3,20}" 
+                 style="width:100%;padding:0.5rem;border:1px solid #ccc;" />
+          <p style="font-size:0.8rem;color:#666;margin-top:0.25rem;">
+            3-20 characters, letters, numbers, and underscores only.
+          </p>
+        </div>
+        <button type="submit" style="display:inline-block;padding:0.5rem 1.25rem;background:#0066cc;color:#fff;border:none;border-radius:2px;cursor:pointer;font-weight:500;">Set Username</button>
+      </form>
+    `,
+    user
+  }), {
+    headers: { 'Content-Type': 'text/html; charset=utf-8' }
+  });
 });
 
 export default app;
