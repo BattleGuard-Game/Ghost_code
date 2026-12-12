@@ -25,7 +25,7 @@ src/
   durable/            RateLimiter, DmRoom
   views/              JSX pages (forum UI phase)
   cron/               cleanup, disposable-list refresh
-migrations/           0001_init.sql, 0002_auth_schema_updates.sql, 0003_oauth_recovery.sql
+migrations/           0001_init.sql, 0002_auth_schema_updates.sql, 0003_oauth_recovery.sql, 0004_dm_unread.sql
 schema.sql            current full schema (kept in sync with migrations)
 tests/
 wrangler.toml         dev / staging / production environments
@@ -78,6 +78,14 @@ To enable Google or GitHub OAuth login, register an OAuth App:
 
 The recovery endpoint uses the same email infrastructure as OTP. When a recovery is requested, a 256-bit token (SHA-256 stored) is sent via email. The link is single-use and expires in 15 minutes.
 
+### R2 Bucket (uploads)
+
+R2 uploads are currently disabled (requires one-time activation in Cloudflare Dashboard). To enable:
+
+1. In Cloudflare Dashboard, go to R2 → Create Bucket → `omnighost-uploads`
+2. Uncomment the `[[r2_buckets]]` section in `wrangler.toml`
+3. Set `UPLOADS` binding in all environments
+
 ## Security notes
 
 - Sessions: 160-bit random tokens; only SHA-256 hashes stored; `HttpOnly; Secure; SameSite=Lax` cookie; sliding expiry with absolute maximum.
@@ -88,10 +96,110 @@ The recovery endpoint uses the same email infrastructure as OTP. When a recovery
 - Disposable emails: blocklist in KV (updated hourly via cron from public source); MX check via DNS-over-HTTPS (non-blocking) for additional validation.
 - Admin panel: hidden path is an extra layer only; real protection is Cloudflare Access + role checks + short-lived admin sessions. Failed admin checks return the same generic 404 as any missing page.
 
+## API Routes
+
+### Auth
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `POST` | `/auth/otp/request` | Request a 6-digit OTP via email |
+| `POST` | `/auth/otp/verify` | Verify OTP and create session |
+| `POST` | `/auth/username` | Set username (on first login) |
+| `GET` | `/auth/username/:username/available` | Check username availability |
+| `POST` | `/auth/logout` | Log out (delete session) |
+| `POST` | `/recovery/request` | Request magic link for recovery |
+| `GET` | `/recovery/verify?token=xxx` | Consume recovery token |
+
+### OAuth
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET` | `/auth/oauth/:provider` | Start OAuth flow (google, github) |
+| `GET` | `/auth/oauth/:provider/callback` | OAuth callback |
+
+### Forum
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET` | `/categories` | List all categories |
+| `GET` | `/:categorySlug/threads` | Thread list for a category |
+| `GET` | `/thread/:id` | Single thread with posts |
+| `POST` | `/:categorySlug/threads` | Create new thread |
+
+### Direct Messages
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET` | `/dm/conversations` | List conversations with unread counts |
+| `POST` | `/dm/conversations/:username` | Get or create conversation |
+| `POST` | `/dm/conversations/:id/messages` | Send encrypted message |
+| `GET` | `/dm/conversations/:id/messages` | Get paginated messages (marks as read) |
+| `GET` | `/dm/conversations/:id/ws` | WebSocket for real-time delivery |
+| `POST` | `/dm/conversations/:id/read` | Mark conversation as read |
+
 ## Deployment
 
 ```bash
+# Apply migration 0004 (unread_count column)
+npx wrangler d1 migrations apply omnighost-db --env production
+
+# Deploy
 npx wrangler deploy --env production
 ```
 
-`wrangler.toml` has dev / staging / production environments targeting `forum.omnighost.workers.dev`. Replace the `REPLACE_WITH_*` binding IDs after creating the D1 database, KV namespaces and R2 bucket in the Cloudflare dashboard.
+**Post-deployment checklist:**
+
+1. Set OAuth secrets:
+   ```bash
+   npx wrangler secret put GOOGLE_CLIENT_ID
+   npx wrangler secret put GOOGLE_CLIENT_SECRET
+   npx wrangler secret put GITHUB_CLIENT_ID
+   npx wrangler secret put GITHUB_CLIENT_SECRET
+   npx wrangler deploy --env production
+   ```
+
+2. If using the admin panel, set up Cloudflare Access on your domain and configure the `ADMIN_PATH` secret.
+
+3. Verify services:
+   - Health check: `curl https://forum.omnighost.workers.dev/health`
+   - Cron trigger: Verify in Cloudflare dashboard (runs every 15 minutes)
+
+4. Create R2 bucket (optional, for file uploads):
+   - Cloudflare Dashboard → R2 → Create Bucket → `omnighost-uploads`
+   - Uncomment R2 bindings in `wrangler.toml`
+
+## Environment variables for local development
+
+Create `.dev.vars` with required secrets:
+
+```
+OTP_SECRET=your-otp-secret-here
+EMAIL_BLIND_INDEX_SECRET=your-email-blind-index-secret
+ENCRYPTION_KEY=your-32-byte-hex-or-base64-key
+ADMIN_PATH=your-admin-path
+RESEND_API_KEY=your-resend-api-key
+GOOGLE_CLIENT_ID=your-google-client-id
+GOOGLE_CLIENT_SECRET=your-google-client-secret
+GITHUB_CLIENT_ID=your-github-client-id
+GITHUB_CLIENT_SECRET=your-github-client-secret
+```
+
+## Testing
+
+```bash
+# Run all tests
+npm test
+
+# Run specific test file
+npx vitest run tests/auth.test.ts
+npx vitest run tests/dm.test.ts
+```
+
+## Migration history
+
+| Migration | Description |
+|-----------|-------------|
+| 0001 | Initial schema |
+| 0002 | Auth schema updates (OTP, sessions, usernames) |
+| 0003 | OAuth accounts + recovery tokens |
+| 0004 | DM unread count tracking |
