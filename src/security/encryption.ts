@@ -88,3 +88,25 @@ export async function decryptString(
     return null;
   }
 }
+
+// --- Single-column storage format -------------------------------------------
+// D1 rows keep one TEXT column per encrypted value. The IV cannot be dropped
+// (AES-GCM needs it to decrypt), so it is stored alongside the ciphertext as
+// `iv:ciphertext` (both hex). decryptFromStorage splits the two parts.
+
+const IV_HEX_LENGTH = AES_GCM_IV_BYTES * 2;
+
+export async function encryptForStorage(secret: string, plaintext: string): Promise<string> {
+  const { iv, ciphertext } = await encryptString(secret, plaintext);
+  return `${iv}:${ciphertext}`;
+}
+
+export async function decryptFromStorage(secret: string, stored: string): Promise<string | null> {
+  const sep = stored.indexOf(':');
+  if (sep !== IV_HEX_LENGTH) return null; // malformed or legacy value without an IV
+  return decryptString(secret, {
+    iv: stored.slice(0, sep),
+    ciphertext: stored.slice(sep + 1),
+    keyId: KEY_ID,
+  });
+}

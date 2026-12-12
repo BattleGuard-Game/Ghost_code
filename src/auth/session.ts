@@ -8,7 +8,7 @@ import {
   SESSION_SLIDING_WINDOW_HOURS,
 } from '../config.js';
 import { emailBlindIndex } from '../security/crypto.js';
-import { encryptString } from '../security/encryption.js';
+import { encryptForStorage } from '../security/encryption.js';
 import { buildSessionCookie } from './cookies.js';
 
 export type SessionEnv = {
@@ -61,14 +61,14 @@ async function createUser(c: Context, email: string): Promise<UserRow> {
   if (!encryptionKey) throw new Error('ENCRYPTION_KEY is not configured');
 
   const emailHash = await emailBlindIndex(blindIndexSecret, email);
-  const encrypted = await encryptString(encryptionKey, email.trim().toLowerCase());
+  const stored = await encryptForStorage(encryptionKey, email.trim().toLowerCase());
 
   const id = crypto.randomUUID();
   await c.env.DB.prepare(
     `INSERT INTO users (id, username, username_lower, email_encrypted, email_key_id, email_hash, role)
      VALUES (?, NULL, NULL, ?, ?, ?, 'user')`
   )
-    .bind(id, encrypted.ciphertext, encrypted.keyId, emailHash)
+    .bind(id, stored, 'k1', emailHash)
     .run();
 
   return { id, username: null, role: 'user' };

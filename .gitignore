@@ -30,3 +30,8 @@ Thumbs.db
 .vscode/
 .idea/
 *.swp
+
+# Large binary files (GitHub limit 100MB)
+*.deb
+*.iso
+*.zip

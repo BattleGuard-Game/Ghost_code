@@ -10,8 +10,8 @@ Rules: work one phase at a time, finish it completely, then stop and wait for
 |---|-------|--------|
 | 1 | Project setup, wrangler config, schema.sql, migrations | ✅ Done |
 | 2 | OTP login, sessions, usernames | ✅ Done |
-| 3 | OAuth (Google, GitHub), account recovery | ⬜ Not started |
-| 4 | Email failover, disposable-email filter | 🟡 Partial |
+| 3 | OAuth (Google, GitHub), account recovery | ✅ Done |
+| 4 | Email failover, disposable-email filter | ✅ Done |
 | 5 | Encryption, rate limiting, CSRF, security headers | ✅ Done |
 | 6 | Forum core (categories, threads, posts, search) and UI | 🟡 Partial |
 | 7 | Direct messages | 🟡 Partial |
@@ -39,14 +39,18 @@ Rules: work one phase at a time, finish it completely, then stop and wait for
   `/auth/username/:username/available`, `/auth/username`
 - Rate limited via `withRateLimit()`; Turnstile hooks pending (see §9 gaps)
 
-## Phase 3 — OAuth + account recovery ⬜
+## Phase 3 — OAuth + account recovery ✅
 
-- [ ] Arctic OAuth for Google and GitHub (state + PKCE)
-- [ ] Link provider only when the email is verified
-- [ ] Username choice screen on first OAuth login
-- [ ] Magic-link recovery: single-use, 15-min TTL, SHA-256 hash in D1
+Done:
+- Arctic OAuth for Google and GitHub with state + PKCE (Google) / state only (GitHub)
+- Link provider only when the email is verified; unlinked-but-verified email match → link; existing linked account → session
+- Magic-link recovery: single-use, 15-min TTL, SHA-256 hash in D1; `/auth/recovery/request` → `/auth/recovery/verify?token=xxx`
+- Audit events: `auth.oauth.login/link/register/unverified_email/state_mismatch`, `auth.recovery.requested/consumed/failed`
+- Rate limits: `oauthStart`, `oauthCallback`, `recoveryConfirm`
+- Endpoints wired: `GET /auth/oauth/:provider`, `GET /auth/oauth/:provider/callback`
+- Username choice handled by existing `/auth/username` POST when `needsUsername` is true
 
-## Phase 4 — Email failover, disposable filter 🟡
+## Phase 4 — Email failover, disposable filter ✅
 
 Done:
 - `sendEmail()` wrapper (`src/email/send.ts`): Resend primary, Postmark
@@ -54,11 +58,15 @@ Done:
 - Failover only on `429` / `5xx` / network / timeout (`isFailoverStatus`);
   never on `400` / `422`
 
-Remaining:
-- [ ] Disposable-domain blocklist in KV (one key per domain) + Cron refresh
-- [ ] MX check via DNS-over-HTTPS with a timeout that never blocks the user
-- [ ] Gmail dot / `+alias` normalization
-- [ ] Blocklist enforced on registration, login and recovery
+- Disposable-domain blocklist in KV (`src/security/disposable.ts`):
+  - `isDisposableEmail()` checks normalized email domain against KV
+  - `fetchDisposableList()` fetches from public GitHub source
+  - `refreshDisposableList()` updates KV in batches
+  - Cron trigger (`src/cron/disposable.ts`): `*/15 * * * *` hourly refresh
+
+- MX check helper (`hasMXRecord()`): DNS-over-HTTPS via Cloudflare with 2s timeout
+- Gmail dot / `+alias` normalization already in `normalizeEmail()`
+- Blocklist enforced on OTP request, recovery request
 
 ## Phase 5 — Encryption, rate limiting, CSRF, headers ✅
 
@@ -111,8 +119,8 @@ Done:
   deployment steps
 
 Remaining:
-- [ ] Integration tests for key flows (request → verify OTP → post → DM)
-- [ ] CI wiring (typecheck + lint + test on push)
+- Integration tests for key flows (request → verify OTP → post → DM)
+- CI wiring (typecheck + lint + test on push)
 
 ## Deployment state (as of 2026-12-12)
 

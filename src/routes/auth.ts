@@ -3,6 +3,10 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { generateOTP, verifyOTP } from '../auth/otp.js';
 import {
+  consumeRecoveryToken,
+  requestRecoveryLink,
+} from '../auth/recovery.js';
+import {
   createSession,
   deleteSession,
   verifySessionToken,
@@ -13,10 +17,15 @@ import {
   buildClearSessionCookie,
 } from '../auth/cookies.js';
 import { withRateLimit } from '../security/ratelimiter.js';
+import { logAudit, requesterIp } from '../security/audit.js';
+import { isDisposableEmail } from '../security/disposable.js';
 
 type Env = {
   DB: D1Database;
   OTP_SECRET: string; // From wrangler secrets
+  EMAIL_BLIND_INDEX_SECRET?: string;
+  ENCRYPTION_KEY?: string;
+  DISPOSABLE?: KVNamespace; // Optional binding for disposable email blocklist
 };
 
 const app = new Hono<{ Bindings: Env }>();
@@ -36,6 +45,15 @@ app.post('/otp/request', withRateLimit('otpRequest'), async (c) => {
   }
 
   const { email } = result.data;
+
+  // Block disposable email addresses
+  if (await isDisposableEmail({ env: c.env }, email)) {
+    await logAudit(c.env, {
+      event: 'auth.otp.request_blocked_disposable',
+      ip: requesterIp(c.req.raw.headers),
+    });
+    return c.json({ message: 'OTP sent' });
+  }
 
   try {
     await generateOTP({ env: c.env }, email);
@@ -75,6 +93,73 @@ app.post('/otp/verify', withRateLimit('otpVerify'), async (c) => {
     console.error('OTP verify error:', error);
     return c.json({ error: 'Invalid or expired OTP' }, 401);
   }
+});
+
+// --- Account Recovery: request magic link (recovery ONLY, never login) ---
+const recoveryRequestSchema = z.object({
+  email: z.string().email(),
+  turnstileToken: z.string().optional(),
+});
+
+app.post('/recovery/request', withRateLimit('recoveryRequest'), async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const result = recoveryRequestSchema.safeParse(body);
+
+  // Identical response for invalid input, unknown email and send failure.
+  const genericResponse = () =>
+    c.json({ message: 'If that email has an account, a recovery link has been sent' });
+
+  if (!result.success) {
+    return genericResponse();
+  }
+
+  const email = result.data.email;
+
+  // Block disposable email addresses
+  if (await isDisposableEmail({ env: c.env }, email)) {
+    await logAudit(c.env, {
+      event: 'auth.recovery.request_blocked_disposable',
+      ip: requesterIp(c.req.raw.headers),
+    });
+    return genericResponse(); // Identical response, no enumeration
+  }
+
+  try {
+    const { delivered } = await requestRecoveryLink({ env: c.env }, email);
+    await logAudit(c.env, {
+      event: 'auth.recovery.requested',
+      ip: requesterIp(c.req.raw.headers),
+      details: { delivered },
+    });
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  } catch (error) {
+    // send failure or unknown email — still send identical response
+  }
+
+  return genericResponse();
+});
+
+// --- Account Recovery: consume magic link (GET, single use, 15 min TTL) ---
+app.get('/recovery/verify', withRateLimit('recoveryConfirm'), async (c) => {
+  const token = c.req.query('token') ?? '';
+
+  const consumed = await consumeRecoveryToken({ env: c.env }, token).catch(() => null);
+  if (!consumed) {
+    await logAudit(c.env, {
+      event: 'auth.recovery.failed',
+      ip: requesterIp(c.req.raw.headers),
+    });
+    return c.json({ error: 'Invalid or expired recovery link' }, 400);
+  }
+
+  await logAudit(c.env, {
+    actorId: consumed.userId,
+    event: 'auth.recovery.consumed',
+    ip: requesterIp(c.req.raw.headers),
+  });
+
+  // Recovery succeeded: issue a session (same shape as OTP verify).
+  return await createSession({ env: c.env }, consumed.email);
 });
 
 // --- Logout ---

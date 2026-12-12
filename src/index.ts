@@ -41,6 +41,10 @@ if (ADMIN_PATH) {
 import authRoutes from './routes/auth.js';
 app.route('/auth', authRoutes);
 
+// --- OAuth routes (Google, GitHub) ---
+import oauthRoutes from './routes/oauth.js';
+app.route('/auth/oauth', oauthRoutes);
+
 // --- API routes ---
 import apiRoutes from './routes/api.js';
 app.route('/api', apiRoutes);
@@ -65,3 +69,8 @@ app.notFound((c) => {
 });
 
 export default app;
+
+// --- Scheduled handlers (Cloudflare Cron Triggers) ---
+// Exported for wrangler.toml cron triggers
+// See https://developers.cloudflare.com/workers/platform/cron-triggers/
+export { onScheduled } from './cron/disposable.js';

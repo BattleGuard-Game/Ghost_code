@@ -3,7 +3,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { verifySession } from '../auth/session.js';
 import { getSessionCookie } from '../auth/cookies.js';
-import { encryptString } from '../security/encryption.js';
+import { encryptForStorage } from '../security/encryption.js';
 import { withRateLimit } from '../security/ratelimiter.js';
 
 type Env = {
@@ -135,7 +135,7 @@ app.post('/conversations/:id/messages', withRateLimit('dmSend'), async (c) => {
     console.error(JSON.stringify({ event: 'encryption_not_configured' }));
     return c.json({ error: 'Internal Server Error' }, 500);
   }
-  const encrypted = await encryptString(encryptionKey, parsed.data.body);
+  const encryptedBody = await encryptForStorage(encryptionKey, parsed.data.body);
 
   const messageId = crypto.randomUUID();
   await db
@@ -143,7 +143,7 @@ app.post('/conversations/:id/messages', withRateLimit('dmSend'), async (c) => {
       `INSERT INTO messages (id, conversation_id, sender_id, body, key_id)
        VALUES (?, ?, ?, ?, ?)`
     )
-    .bind(messageId, conversationId, user.userId, encrypted.ciphertext, encrypted.keyId)
+    .bind(messageId, conversationId, user.userId, encryptedBody, 'k1')
     .run();
 
   return c.json({ id: messageId }, 201);

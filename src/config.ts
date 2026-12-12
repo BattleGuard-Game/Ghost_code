@@ -50,6 +50,9 @@ export const RATE_LIMIT_DEFAULTS = {
   usernameCheck: { limit: 30, windowSec: 60 },
   dmSend: { limit: 10, windowSec: 60 },
   recoveryRequest: { limit: 2, windowSec: 3600 },
+  recoveryConfirm: { limit: 10, windowSec: 3600 },
+  oauthStart: { limit: 10, windowSec: 600 },
+  oauthCallback: { limit: 10, windowSec: 600 },
 } as const;
 
 // --- Upload ---

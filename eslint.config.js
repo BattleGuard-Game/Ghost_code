@@ -26,5 +26,12 @@ export default tseslint.config(
     rules: {
       '@typescript-eslint/no-explicit-any': 'warn',
     },
+  },
+  {
+    // Allow unused parameters in scheduled handlers (Cloudflare Workers signature requires them)
+    files: ['src/cron/**/*.ts'],
+    rules: {
+      '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
+    },
   }
 );

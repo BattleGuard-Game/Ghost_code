@@ -3,7 +3,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { verifySession } from '../auth/session.js';
 import { getSessionCookie } from '../auth/cookies.js';
-import { encryptString } from '../security/encryption.js';
+import { encryptForStorage } from '../security/encryption.js';
 
 type Env = {
   DB: D1Database;
@@ -135,7 +135,7 @@ app.post('/:categorySlug/threads', async (c) => {
     console.error(JSON.stringify({ event: 'encryption_not_configured' }));
     return c.json({ error: 'Internal Server Error' }, 500);
   }
-  const encrypted = await encryptString(encryptionKey, parsed.data.body);
+  const encryptedBody = await encryptForStorage(encryptionKey, parsed.data.body);
 
   const threadId = crypto.randomUUID();
   const postId = crypto.randomUUID();
@@ -150,7 +150,7 @@ app.post('/:categorySlug/threads', async (c) => {
       .prepare(
         `INSERT INTO posts (id, thread_id, author_id, body, key_id) VALUES (?, ?, ?, ?, ?)`
       )
-      .bind(postId, threadId, user.userId, encrypted.ciphertext, encrypted.keyId),
+      .bind(postId, threadId, user.userId, encryptedBody, 'k1'),
   ]);
 
   return c.json({ id: threadId }, 201);
