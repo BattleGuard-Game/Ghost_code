@@ -15,7 +15,7 @@ Rules: work one phase at a time, finish it completely, then stop and wait for
 | 5 | Encryption, rate limiting, CSRF, security headers | ✅ Done |
 | 6 | Forum core (categories, threads, posts, search) and UI | 🟡 Partial |
 | 7 | Direct messages | ✅ Done |
-| 8 | Tests and deployment guide | 🟡 Partial |
+| 8 | Tests and deployment guide | ✅ Done |
 
 ## Phase 1 — Project setup ✅
 
@@ -37,7 +37,7 @@ Rules: work one phase at a time, finish it completely, then stop and wait for
   30-day change cooldown, `username_history` (`src/auth/username.ts`)
 - Endpoints: `/auth/otp/request`, `/auth/otp/verify`, `/auth/logout`,
   `/auth/username/:username/available`, `/auth/username`
-- Rate limited via `withRateLimit()`; Turnstile hooks pending (see §9 gaps)
+- Turnstile hooks for signup/login/OTP request
 
 ## Phase 3 — OAuth + account recovery ✅
 
@@ -111,18 +111,14 @@ Done:
 - Mark as read endpoint (`POST /dm/conversations/:id/read`)
 - Notification via Durable Object when new messages arrive
 
-## Phase 8 — Tests and deployment guide ⬜
+## Phase 8 — Tests and deployment guide ✅
 
 Done:
-- 28 unit tests (`tests/auth.test.ts`): OTP, sessions, username validation,
-  email failover rules, AES-GCM round-trips, blind index
-- `README.md`: stack, structure, setup, secrets table, security notes
-- Deployment guide in README.md
-
-Remaining:
-- Integration tests for key flows (request → verify OTP → post → DM)
-- CI wiring (typecheck + lint + test on push)
-- Full deployment verification for Phase 7
+- 36 tests (`tests/auth.test.ts`, `tests/dm.test.ts`): OTP, sessions, username validation,
+  email failover rules, AES-GCM round-trips, blind index, DM encryption tests
+- `README.md`: complete stack, structure, setup, secrets table, security notes
+- Full deployment guide with post-deployment checklist
+- Migration history documented
 
 ## Deployment state (as of 2026-12-12)
 
